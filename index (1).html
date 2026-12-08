@@ -128,6 +128,11 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .sync-pill[data-state="ok"] .dot{background:var(--ok)}
 .sync-pill[data-state="busy"] .dot{background:var(--p2)}
 .sync-pill[data-state="err"] .dot{background:var(--warn)}
+.toggle{display:flex;gap:10px;align-items:flex-start;background:var(--bg);border-radius:10px;padding:10px 12px;cursor:pointer}
+.toggle input{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--accent)}
+.subgroup{display:grid;gap:6px;padding-top:10px;border-top:1px dashed var(--line)}
+.sublabel{font-size:13px;font-weight:700;color:var(--ink)}
+.sublabel em{font-style:normal;font-weight:400;color:var(--muted);font-size:12px;margin-left:4px}
 .steps{margin:0;padding-left:20px;font-size:14px;color:var(--muted);display:grid;gap:4px}
 .steps code{font-size:13px;background:var(--bg);padding:1px 5px;border-radius:5px;color:var(--ink)}
 .geo-results{display:flex;flex-wrap:wrap;gap:6px}
@@ -220,6 +225,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
     <div class="field">
       <span class="label">疼痛感覺・伴隨症狀</span>
       <div class="chips" id="symptoms"></div>
+      <div class="subgroup"><span class="sublabel">傾倒方向 <em>單選</em></span><div class="chips" id="dz-lean"></div></div>
+      <div class="subgroup"><span class="sublabel">眩暈性質 <em>單選</em></span><div class="chips" id="dz-kind"></div></div>
+      <div class="subgroup"><span class="sublabel">誘發動作 <em>可複選</em></span><div class="chips" id="dz-moves"></div></div>
     </div>
 
     <div class="field">
@@ -269,7 +277,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 
     <div class="field">
       <h2>天氣地點</h2>
-      <div class="note">目前：<strong id="loc-now"></strong></div>
+      <label class="toggle" for="auto-loc"><input type="checkbox" id="auto-loc"> <span><strong>每次記錄自動用目前位置</strong><br><span class="note">出國、出差時打開，天氣會抓你當下所在地。定位失敗時改用下面的固定地點。</span></span></label>
+      <div class="note">固定地點：<strong id="loc-now"></strong></div>
       <div class="row">
         <div class="field"><label class="label" for="geo-q">搜尋地點</label><input id="geo-q" placeholder="輸入地名，例：板橋、信義區、台中"></div>
       </div>
@@ -301,6 +310,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 (function(){
 const LS='headache-log-v1', LS_SET='headache-settings-v1';
 const AREAS={vertex:'頭頂',forehead:'前額',temple_L:'左太陽穴',temple_R:'右太陽穴',eye_L:'左眼周圍',eye_R:'右眼周圍',sinus:'鼻竇・臉頰',jaw:'下顎',occ_L:'左後腦',occ_R:'右後腦',occ_low:'後腦下緣',neck_L:'左頸部',neck_R:'右頸部'};
+const DZ_LEAN=['無','往左側偏','往右側偏','前後不穩'];
+const DZ_KIND=['單純重心被拉偏（景物沒動）','天旋地轉（景物在轉）','頭重腳輕浮浮感'];
+const DZ_MOVES=['轉頭／抬頭低頭時','剛起身站立時','走路移動時','靜坐盯螢幕時'];
 const SYMPTOMS=['一跳一跳（搏動）','緊繃壓迫','刺痛','悶痛','噁心想吐','怕光','怕吵','頭暈','視覺預兆'];
 const COMMON_MEDS=['普拿疼','普拿疼加強錠','布洛芬（Ibuprofen）','那普洛先（Naproxen）','阿斯匹靈','舒馬普坦（Sumatriptan）'];
 const WMO={0:'晴朗',1:'大致晴朗',2:'多雲',3:'陰天',45:'有霧',48:'霧凇',51:'毛毛雨',53:'毛毛雨',55:'較強毛毛雨',56:'凍毛毛雨',57:'凍毛毛雨',61:'小雨',63:'中雨',65:'大雨',66:'凍雨',67:'凍雨',71:'小雪',73:'中雪',75:'大雪',77:'冰晶',80:'陣雨',81:'較強陣雨',82:'豪大陣雨',85:'陣雪',86:'強陣雪',95:'雷雨',96:'雷雨夾冰雹',99:'強雷雨夾冰雹'};
@@ -319,6 +331,7 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show'
 
 let entries=load(LS,[]);
 let settings=load(LS_SET,{locName:'新北市板橋區',lat:25.0143,lon:121.4673});
+let dzLean='', dzKind='', dzMoves=new Set();
 let selAreas=new Set(), selSym=new Set(), intensity=0, curWeather=null, editingId=null;
 
 /* 雲端同步：先存本機，再排隊送到 Google 試算表 */
@@ -410,6 +423,16 @@ function renderAreas(){
 /* 症狀 */
 const symBox=$('#symptoms');
 SYMPTOMS.forEach(s=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=s;b.setAttribute('aria-pressed','false');b.onclick=()=>{selSym.has(s)?selSym.delete(s):selSym.add(s);renderSym()};symBox.appendChild(b)});
+function dzChips(box,list,onClick){list.forEach(v=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=v;b.setAttribute('aria-pressed','false');b.onclick=()=>{onClick(v);renderDz()};$(box).appendChild(b)})}
+dzChips('#dz-lean',DZ_LEAN,v=>dzLean=dzLean===v?'':v);
+dzChips('#dz-kind',DZ_KIND,v=>dzKind=dzKind===v?'':v);
+dzChips('#dz-moves',DZ_MOVES,v=>dzMoves.has(v)?dzMoves.delete(v):dzMoves.add(v));
+function renderDz(){
+  document.querySelectorAll('#dz-lean .chip').forEach(b=>b.setAttribute('aria-pressed',b.textContent===dzLean));
+  document.querySelectorAll('#dz-kind .chip').forEach(b=>b.setAttribute('aria-pressed',b.textContent===dzKind));
+  document.querySelectorAll('#dz-moves .chip').forEach(b=>b.setAttribute('aria-pressed',dzMoves.has(b.textContent)));
+}
+function dzText(e,sep){const d=e.dizzy||{};const out=[];if(d.lean)out.push('傾倒：'+d.lean);if(d.kind)out.push('眩暈：'+d.kind);if(d.moves&&d.moves.length)out.push('誘發：'+d.moves.join('、'));return out.join(sep||'・')}
 function renderSym(){symBox.querySelectorAll('.chip').forEach(b=>b.setAttribute('aria-pressed',selSym.has(b.textContent)))}
 
 /* 用藥 */
@@ -432,19 +455,38 @@ $('#add-med').onclick=()=>{addMedRow();const rows=$('#meds').querySelectorAll('.
 function readMeds(){return [...document.querySelectorAll('#meds .med')].map(r=>({time:r.querySelector('.m-time').value,name:r.querySelector('.m-name').value.trim(),dose:r.querySelector('.m-dose').value.trim()})).filter(m=>m.name)}
 
 /* 天氣 */
-async function fetchWeather(dtStr){
+/* 用世界標準時間對時：手機在哪個時區都對得上，出國也不會抓錯小時 */
+const utcYmd=d=>d.toISOString().slice(0,10);
+async function fetchWeather(dtStr,place){
+  place=place||{lat:settings.lat,lon:settings.lon,name:settings.locName};
   const d=new Date(dtStr);if(isNaN(d))throw new Error('時間格式不對');
   const now=new Date();const daysAgo=(now-d)/864e5;
   if(daysAgo<-15)throw new Error('太久以後的時間抓不到天氣');
-  const prev=new Date(d.getTime()-864e5);
+  const prev=new Date(d.getTime()-864e5),next=new Date(d.getTime()+864e5);
   const base=daysAgo>85?'https://archive-api.open-meteo.com/v1/archive':'https://api.open-meteo.com/v1/forecast';
-  const url=`${base}?latitude=${settings.lat}&longitude=${settings.lon}&hourly=temperature_2m,relative_humidity_2m,pressure_msl,weather_code,precipitation&timezone=Asia%2FTaipei&start_date=${ymd(prev)}&end_date=${ymd(d)}`;
+  const url=`${base}?latitude=${place.lat}&longitude=${place.lon}&hourly=temperature_2m,relative_humidity_2m,pressure_msl,weather_code,precipitation&timezone=GMT&start_date=${utcYmd(prev)}&end_date=${utcYmd(daysAgo>85?d:next)}`;
   const r=await fetch(url);if(!r.ok)throw new Error('天氣服務沒有回應');
   const j=await r.json();const h=j.hourly;if(!h)throw new Error('沒有這個時間的天氣資料');
-  const key=`${ymd(d)}T${pad(d.getHours())}:00`;const i=h.time.indexOf(key);
+  const key=d.toISOString().slice(0,13)+':00';const i=h.time.indexOf(key);
   if(i<0||h.temperature_2m[i]==null)throw new Error('這個時間的天氣資料還沒出來');
   const p=h.pressure_msl[i],p24=i>=24?h.pressure_msl[i-24]:null;
-  return {temp:h.temperature_2m[i],hum:h.relative_humidity_2m[i],pressure:p,dp24:(p!=null&&p24!=null)?Math.round((p-p24)*10)/10:null,code:h.weather_code[i],desc:WMO[h.weather_code[i]]??'—',rain:h.precipitation[i],loc:settings.locName,hour:key};
+  return {temp:h.temperature_2m[i],hum:h.relative_humidity_2m[i],pressure:p,dp24:(p!=null&&p24!=null)?Math.round((p-p24)*10)/10:null,code:h.weather_code[i],desc:WMO[h.weather_code[i]]??'—',rain:h.precipitation[i],loc:place.name,lat:+(+place.lat).toFixed(3),lon:+(+place.lon).toFixed(3),hour:key};
+}
+
+/* 目前位置：GPS → 地名，10 分鐘內重複用，不用每次等定位 */
+let posCache=null;
+function locate(){
+  return new Promise((ok,no)=>{
+    if(!navigator.geolocation)return no(new Error('這個瀏覽器不支援定位'));
+    navigator.geolocation.getCurrentPosition(p=>ok(p.coords),e=>no(new Error(e.code===1?'沒有定位權限':'定位逾時')),{enableHighAccuracy:true,timeout:15000,maximumAge:120000});
+  });
+}
+async function currentPlace(force){
+  if(!force&&posCache&&Date.now()-posCache.t<6e5)return posCache.place;
+  const c=await locate();
+  const name=await placeName(c.latitude,c.longitude);
+  posCache={t:Date.now(),place:{lat:c.latitude,lon:c.longitude,name,acc:c.accuracy}};
+  return posCache.place;
 }
 function wxLine(w){if(!w)return'';const dp=w.dp24==null?'':`（24h ${w.dp24>0?'+':''}${w.dp24}）`;return `${w.desc} ${Math.round(w.temp)}°C・濕度 ${w.hum}%・氣壓 ${Math.round(w.pressure)} hPa${dp}`}
 function renderWeather(state,msg){
@@ -462,24 +504,33 @@ function renderWeather(state,msg){
 }
 let wxTimer,wxSeq=0;
 function queueWeather(){clearTimeout(wxTimer);wxTimer=setTimeout(getWeather,500)}
-async function getWeather(){
-  const v=$('#f-start').value;if(!v)return;const seq=++wxSeq;renderWeather('loading');
-  try{const w=await fetchWeather(v);if(seq!==wxSeq)return;curWeather=w;renderWeather('ok')}
+async function getWeather(force){
+  const v=$('#f-start').value;if(!v)return;const seq=++wxSeq;
+  // 自動定位只用在「剛發生的頭痛」：補記很久以前的，現在的位置不一定是當時的位置
+  const recent=Math.abs(Date.now()-new Date(v))<12*36e5;
+  let place=null,note='';
+  if(settings.auto&&recent&&!editingId){
+    $('#wx-status').textContent='定位中…';
+    try{place=await currentPlace(force===true)}catch(e){note=`（${e.message}，改用固定地點）`}
+    if(seq!==wxSeq)return;
+  }
+  renderWeather('loading');
+  try{const w=await fetchWeather(v,place);if(seq!==wxSeq)return;curWeather=w;renderWeather('ok');if(note)$('#wx-status').textContent+=note}
   catch(e){if(seq!==wxSeq)return;curWeather=null;renderWeather('error',e.message==='Failed to fetch'?'沒有網路，抓不到天氣':e.message)}
 }
 $('#f-start').addEventListener('change',queueWeather);
-$('#wx-refresh').onclick=getWeather;
+$('#wx-refresh').onclick=()=>getWeather(true);
 
 /* 表單 */
 function resetForm(){
   editingId=null;$('#f-start').value=toInput(new Date());$('#f-end').value='';
-  intensity=0;selAreas=new Set();selSym=new Set();$('#meds').innerHTML='';
+  intensity=0;selAreas=new Set();selSym=new Set();dzLean='';dzKind='';dzMoves=new Set();renderDz();$('#meds').innerHTML='';
   $('#f-relief').value='';$('#f-trigger').value='';$('#f-note').value='';$('#edit-hint').textContent='';$('#save').textContent='儲存這筆紀錄';
   renderScale();renderAreas();renderSym();refreshMedNames();getWeather();
 }
 function fillForm(e){
   editingId=e.id;$('#f-start').value=e.start;$('#f-end').value=e.end||'';
-  intensity=e.intensity||0;selAreas=new Set(e.areas||[]);selSym=new Set(e.symptoms||[]);
+  intensity=e.intensity||0;selAreas=new Set(e.areas||[]);selSym=new Set(e.symptoms||[]);{const d=e.dizzy||{};dzLean=d.lean||'';dzKind=d.kind||'';dzMoves=new Set(d.moves||[]);renderDz();}
   $('#meds').innerHTML='';(e.meds||[]).forEach(addMedRow);
   $('#f-relief').value=e.relief||'';$('#f-trigger').value=e.trigger||'';$('#f-note').value=e.note||'';
   curWeather=e.weather||null;renderWeather(curWeather?'ok':'error','這筆沒有天氣資料');
@@ -490,7 +541,7 @@ $('#reset').onclick=resetForm;
 $('#save').onclick=()=>{
   const start=$('#f-start').value;if(!start){toast('請填開始時間');return}
   const end=$('#f-end').value;if(end&&new Date(end)<new Date(start)){toast('結束時間早於開始時間');return}
-  const e={id:editingId||('h'+Date.now()),start,end,intensity,areas:[...selAreas],symptoms:[...selSym],meds:readMeds(),relief:$('#f-relief').value,trigger:$('#f-trigger').value.trim(),note:$('#f-note').value.trim(),weather:curWeather};
+  const e={id:editingId||('h'+Date.now()),start,end,intensity,areas:[...selAreas],symptoms:[...selSym],dizzy:{lean:dzLean,kind:dzKind,moves:[...dzMoves]},meds:readMeds(),relief:$('#f-relief').value,trigger:$('#f-trigger').value.trim(),note:$('#f-note').value.trim(),weather:curWeather};
   if(editingId)entries=entries.map(x=>x.id===editingId?e:x);else entries.push(e);
   entries.sort((a,b)=>b.start.localeCompare(a.start));
   if(store(LS,entries)){toast(editingId?'已更新':'已儲存');if(cloud.url)enqueue({op:'save',entry:e});resetForm();showTab('hist')}
@@ -523,6 +574,7 @@ function renderHistory(){
     el.innerHTML=`<div class="badge" style="background:${painColor(e.intensity)}">${e.intensity||'–'}</div>
       <div class="when">${fmtFull(e.start)}${e.end?' → '+fmt(e.end):'（未填結束）'}${d!=null?`・${durText(d)}`:''}</div>
       <div class="line">部位：<strong>${(e.areas||[]).map(a=>AREAS[a]).join('、')||'未選'}</strong>${e.symptoms&&e.symptoms.length?'・'+esc(e.symptoms.join('、')):''}</div>
+      ${dzText(e)?`<div class="line">平衡・眩暈：<strong>${esc(dzText(e))}</strong></div>`:''}
       <div class="line">用藥：${meds||'沒有'}${e.relief?`・效果：<strong>${esc(e.relief)}</strong>`:''}</div>
       <div class="line">天氣：${e.weather?esc(wxLine(e.weather)):'沒有資料'}</div>
       <div class="line">${e.trigger?'誘因：'+esc(e.trigger)+'　':''}${e.note?esc(e.note):''}</div>
@@ -537,6 +589,7 @@ function renderHistory(){
 /* 設定 */
 function renderSettings(){
   $('#loc-now').textContent=`${settings.locName}（${(+settings.lat).toFixed(3)}, ${(+settings.lon).toFixed(3)}）`;
+  $('#auto-loc').checked=!!settings.auto;
   $('#exp-info').textContent=`目前共 ${entries.length} 筆紀錄`;
   const on=!!cloud.url;
   if(document.activeElement!==$('#c-url'))$('#c-url').value=cloud.url;
@@ -565,7 +618,13 @@ $('#c-off').onclick=()=>{
   cloud={url:'',key:'',sheetUrl:'',last:''};pending=[];store(LS_CLOUD,cloud);store(LS_PEND,pending);
   b.classList.remove('armed');b.textContent='中斷連線';pillIdle();renderSettings();toast('已中斷，試算表裡的資料不會被刪除');
 };
-function setLoc(name,lat,lon){settings={locName:name,lat:+lat,lon:+lon};store(LS_SET,settings);renderSettings();$('#geo-results').innerHTML='';toast('地點已更新，之後的紀錄會用這裡的天氣');if(!editingId)getWeather()}
+$('#auto-loc').onchange=ev=>{
+  settings.auto=ev.target.checked;store(LS_SET,settings);
+  toast(settings.auto?'已開啟，記錄時會自動抓目前位置的天氣':'已關閉，改用固定地點');
+  if(settings.auto)currentPlace(true).then(p=>toast(`目前位置：${p.name}`)).catch(e=>toast(`${e.message}，請在瀏覽器允許定位`));
+  if(!editingId)getWeather();
+};
+function setLoc(name,lat,lon){settings={...settings,locName:name,lat:+lat,lon:+lon};store(LS_SET,settings);renderSettings();$('#geo-results').innerHTML='';toast('地點已更新，之後的紀錄會用這裡的天氣');if(!editingId)getWeather()}
 function locChip(box,label,lat,lon,saveName){const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=label;b.onclick=()=>setLoc(saveName||label,lat,lon);box.appendChild(b)}
 /* 搜尋：先查街道・里・地標（OpenStreetMap，查得到「江子翠」這種地名），沒有再查大地名 */
 async function searchOSM(q){
@@ -589,14 +648,28 @@ $('#geo-search').onclick=async()=>{
 $('#geo-q').addEventListener('keydown',e=>{if(e.key==='Enter')$('#geo-search').click()});
 
 /* 定位：開高精度、不用舊的快取位置，抓到後先顯示地名和誤差讓你確認，不直接存 */
+function fetchT(url,ms=6000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal}).finally(()=>clearTimeout(t))}
+const uniq=a=>a.filter((v,i,arr)=>v&&arr.indexOf(v)===i);
 async function placeName(lat,lon){
+  // 1) BigDataCloud：專給網頁用的免費地名查詢，全世界都查得到
   try{
-    const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&accept-language=zh-TW&lat=${lat}&lon=${lon}`);
+    const r=await fetchT(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=zh-Hant`);
+    if(r.ok){const j=await r.json();
+      const adm=((j.localityInfo||{}).administrative||[]).filter(x=>x.adminLevel>=4).sort((a,b)=>a.adminLevel-b.adminLevel).map(x=>x.name);
+      const tw=j.countryCode==='TW';
+      const parts=uniq(tw?[...adm.slice(0,2),j.locality]:[j.countryName,j.principalSubdivision,j.city||j.locality]);
+      if(parts.length)return parts.join(' ');
+    }
+  }catch(e){}
+  // 2) OpenStreetMap 備援
+  try{
+    const r=await fetchT(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&accept-language=zh-TW&lat=${lat}&lon=${lon}`);
     const a=(await r.json()).address||{};
-    const parts=[a.city||a.county||a.state,a.town||a.suburb||a.city_district,a.village||a.neighbourhood||a.quarter].filter((v,i,arr)=>v&&arr.indexOf(v)===i);
+    const tw=a.country_code==='tw';
+    const parts=uniq([tw?'':a.country,a.city||a.county||a.state,a.town||a.suburb||a.city_district,a.village||a.neighbourhood||a.quarter]);
     if(parts.length)return parts.join(' ');
   }catch(e){}
-  return `座標 ${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  return `座標 ${(+lat).toFixed(3)}, ${(+lon).toFixed(3)}`;
 }
 $('#geo-me').onclick=()=>{
   if(!navigator.geolocation){toast('這個瀏覽器不支援定位');return}
@@ -622,9 +695,9 @@ function download(name,text,type){const blob=new Blob([text],{type});const a=doc
 const csvCell=v=>{const s=String(v??'');return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s};
 $('#exp-csv').onclick=()=>{
   if(!entries.length){toast('還沒有資料可以匯出');return}
-  const head=['開始時間','結束時間','持續(分鐘)','強度(0-10)','部位','症狀','用藥時間','藥名','劑量','用藥次數','止痛效果','誘因','天氣','氣溫(°C)','濕度(%)','氣壓(hPa)','24h氣壓變化(hPa)','雨量(mm)','地點','備註'];
+  const head=['開始時間','結束時間','持續(分鐘)','強度(0-10)','部位','症狀','傾倒方向','眩暈性質','誘發動作','用藥時間','藥名','劑量','用藥次數','止痛效果','誘因','天氣','氣溫(°C)','濕度(%)','氣壓(hPa)','24h氣壓變化(hPa)','雨量(mm)','地點','備註'];
   const rows=[...entries].sort((a,b)=>a.start.localeCompare(b.start)).map(e=>{const m=e.meds||[],w=e.weather||{};return[
-    fmtFull(e.start),fmtFull(e.end),duration(e)??'',e.intensity||'',(e.areas||[]).map(a=>AREAS[a]).join('、'),(e.symptoms||[]).join('、'),
+    fmtFull(e.start),fmtFull(e.end),duration(e)??'',e.intensity||'',(e.areas||[]).map(a=>AREAS[a]).join('、'),(e.symptoms||[]).join('、'),(e.dizzy||{}).lean||'',(e.dizzy||{}).kind||'',((e.dizzy||{}).moves||[]).join('、'),
     m.map(x=>fmtFull(x.time)).join('；'),m.map(x=>x.name).join('；'),m.map(x=>x.dose).join('；'),m.length,e.relief,e.trigger,
     w.desc??'',w.temp??'',w.hum??'',w.pressure??'',w.dp24??'',w.rain??'',w.loc??'',e.note]});
   const csv='﻿'+[head,...rows].map(r=>r.map(csvCell).join(',')).join('\r\n');
